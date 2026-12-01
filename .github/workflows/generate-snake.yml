@@ -1,0 +1,72 @@
+name: Contribution snake
+
+on:
+  schedule:
+    - cron: "12,42 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/generate-snake.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    concurrency: contribution-snake-${{ github.ref }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 2
+
+      - name: Render light and dark SVGs
+        uses: Platane/snk/svg-only@v3
+        with:
+          github_user_name: ${{ github.repository_owner }}
+          outputs: |
+            public/snake/light.svg
+            public/snake/dark.svg?palette=github-dark
+
+      - name: Upload SVGs
+        uses: actions/upload-artifact@v7
+        with:
+          name: contribution-snake
+          path: public/snake/*.svg
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Commit updated SVGs
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          git add -- public/snake/light.svg public/snake/dark.svg
+          if git diff --cached --quiet; then
+            echo "Contribution SVGs are unchanged."
+            exit 0
+          fi
+
+          botEmail="41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git config user.email "$botEmail"
+
+          base=$(git rev-parse HEAD)
+          title="ci: 更新贡献图"
+          previousTitle=$(git show -s --format=%s "$base")
+          timestamp=$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M')
+          message="${title}（${timestamp} 北京时间）"
+
+          # Only replace a single-parent bot commit that changed the generated files alone.
+          if [[ $(git show -s --format=%P "$base") =~ ^[[:xdigit:]]+$ ]] &&
+             [[ $(git show -s --format='%ae %ce' "$base") == "$botEmail $botEmail" ]] &&
+             [[ "$previousTitle" == "$title" || "$previousTitle" == "${title}（"*' 北京时间）' ]] &&
+             git diff --quiet "$base^" "$base" -- . ':(exclude)public/snake/light.svg' ':(exclude)public/snake/dark.svg'; then
+            git commit --amend --reset-author --allow-empty -m "$message"
+          else
+            git commit -m "$message"
+          fi
+
+          # The remote tip must still be the exact commit inspected above.
+          git push --force-with-lease="refs/heads/main:$base" origin HEAD:refs/heads/main
