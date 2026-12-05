@@ -1,22 +1,24 @@
-name: Contribution snake
+name: Generate Contribution Snake
 
 on: workflow_dispatch
 
 permissions:
+  actions: read
   contents: write
 
 jobs:
   generate:
     runs-on: ubuntu-latest
-    concurrency: contribution-snake-${{ github.ref }}
+    concurrency:
+      group: contribution-snake
+      queue: max
     steps:
       - name: Check out repository
+        id: checkout
         uses: actions/checkout@v6
-        with:
-          ref: ${{ github.ref }}
-          fetch-depth: 2
 
       - name: Render light and dark SVGs
+        id: render
         uses: Platane/snk/svg-only@v3
         with:
           github_user_name: ${{ github.repository_owner }}
@@ -25,6 +27,7 @@ jobs:
             public/snake/dark.svg?palette=github-dark
 
       - name: Upload SVGs
+        id: upload
         uses: actions/upload-artifact@v7
         with:
           name: contribution-snake
@@ -32,28 +35,10 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      - name: Commit updated SVGs
-        if: github.ref == 'refs/heads/main'
-        shell: bash
-        run: |
-          git add -- public/snake/light.svg public/snake/dark.svg
-          git diff --cached --quiet && exit 0
-
-          botEmail="41898282+github-actions[bot]@users.noreply.github.com"
-          git config user.name "github-actions[bot]"
-          git config user.email "$botEmail"
-
-          base=$(git rev-parse HEAD)
-          generator=contribution-snake
-          amend=()
-          if [[ $(git log -1 --format='%(trailers:key=Generated-by,valueonly)') == "$generator" &&
-                $(git log -1 --format='%ae %ce') == "$botEmail $botEmail" &&
-                $(git log -1 --format=%P) =~ ^[[:xdigit:]]+$ ]] &&
-             git diff --quiet HEAD^ HEAD -- . ':!public/snake/light.svg' ':!public/snake/dark.svg'; then
-            amend=(--amend --reset-author --allow-empty)
-          fi
-
-          git commit "${amend[@]}" -m "ci: 生成最新贡献图" \
-            -m "生成时间：$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M')（北京时间）" \
-            --trailer "Generated-by: $generator"
-          git push --force-with-lease="refs/heads/main:$base" origin HEAD:refs/heads/main
+      - name: Record run and publish SVGs
+        if: always() && steps.checkout.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RENDER_OUTCOME: ${{ steps.render.outcome }}
+          UPLOAD_OUTCOME: ${{ steps.upload.outcome }}
+        run: python3 scripts/ci/publish_snake.py
